@@ -309,9 +309,12 @@ async def send_delivery_status(
             }
         ],
     }
-    # Keep the established MAX request unchanged; log it for comparison with
-    # Telegram READ receipts. OAuth is added inside call_bitrix, never logged.
-    logger.info("MAX Bitrix READ request: %s", params)
+    # Bitrix also marks reading; this UI limitation is accepted for SENT receipts.
+    # OAuth is added inside call_bitrix, never logged.
+    logger.info("MAX Bitrix delivery request: %s", params)
     response = await call_bitrix(portal, db, "imconnector.send.status.delivery", params)
     result = response.get("result") if isinstance(response, dict) else None
-    logger.info("MAX Bitrix READ response: SUCCESS=%s", result.get("SUCCESS") if isinstance(result, dict) else result)
+    confirmed = result.get("SUCCESS") is True if isinstance(result, dict) else result is True
+    logger.info("MAX Bitrix delivery response: SUCCESS=%s", confirmed)
+    if not confirmed or response.get("error"):
+        raise RuntimeError("bitrix_delivery_not_confirmed")

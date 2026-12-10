@@ -405,7 +405,7 @@ class CallbackTests(OutreachCase, unittest.IsolatedAsyncioTestCase):
         with self.Session() as db:
             db.add(Message(channel_id=self.channel_id, direction="outgoing", text="legacy", edna_request_id="legacy-id"))
             db.commit()
-        with patch.object(status_router, "_mark_read", AsyncMock()) as mark:
+        with patch.object(status_router, "_confirm_delivery", AsyncMock()) as mark:
             response = await self.client.post("/status/synthetic-webhook", json={"requestId": "legacy-id", "status": "READ"})
             self.assertEqual(response.status_code, 200)
             mark.assert_awaited_once()

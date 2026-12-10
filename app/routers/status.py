@@ -9,19 +9,13 @@
 
 `DELIVERED` не приходит ни в одном из каналов, хотя в документации значится.
 
-**Метку «Просмотрено» в Битриксе ставим только по `READ`.** В открытых линиях
-других состояний нет: обработав «доставлено», Битрикс тут же помечает сообщение
-прочитанным, то есть выбор всегда между «Просмотрено» и ничем. `SENT` значит лишь
-«edna приняла и передала в MAX» — метка по нему была бы неправдой.
+Согласовано 10.12.2026: SENT подтверждается в Bitrix сразу, без ожидания READ.
+Иначе Bitrix показывает ложное «Не доставлено» у непрочитанного сообщения.
+Ограничение API принято: подтверждение доставки также включает «Просмотрено».
+READ остаётся реальным фактом прочтения в логах, SENT его не доказывает.
 
-Разделять каналы в коде при этом не нужно: мы реагируем на факт прочтения, а не
-на тип канала. В MAX Bot прочтения просто не существует, поэтому там метки и не
-будет — тишина получается сама собой, а не особым случаем. Если edna когда-нибудь
-научится сообщать прочтение и для MAX Bot, метка появится без правок.
-
-edna ждёт от нас 200 и при неудаче повторяет всего три раза — через 4 с, 128 с и
-2048 с. Второй шанс приходит очень нескоро, поэтому отвечаем 200 всегда, когда
-токен верный, а о проблемах пишем в лог.
+Сбой подтверждения возвращает 503 для повтора callback edna, а не отправки
+сообщения клиенту. CRM и WhatsApp обрабатываются своими отдельными путями.
 """
 
 import json
@@ -153,51 +147,51 @@ async def status_callback(webhook_token: str, request: Request, db: Session = De
 
     message = (
         db.query(Message)
-        .filter_by(channel_id=channel.id, edna_request_id=request_id)
+        .filter_by(channel_id=channel.id, direction="outgoing", edna_request_id=request_id)
         .first()
     )
     if not message:
         # Обычное дело для сообщений, отправленных до появления этой связки.
         logger.info("Status %s: сообщение requestId=%s не найдено", status_value, request_id)
+        if status_value in {"SENT", "DELIVERED", "READ"}:
+            # A fast callback can arrive before the send worker commits Message.
+            return JSONResponse({"error": "message_not_ready"}, status_code=503)
         return _ok()
 
     if status_value in FAILED_STATUSES:
         await _notify_undelivered(channel, message, status_value)
         return _ok()
 
-    if status_value != "READ":
-        # SENT — промежуточный: сообщение ушло в MAX, но клиент его ещё не открыл.
+    if status_value not in {"SENT", "DELIVERED", "READ"}:
         logger.info("Status %s для сообщения %s — метка не ставится", status_value, message.id)
         return _ok()
 
-    await _mark_read(db, channel, message)
+    try:
+        await _confirm_delivery(db, channel, message)
+    except Exception:
+        logger.exception("Bitrix delivery confirmation failed: channel=%s message_id=%s status=%s",
+                         channel.id, message.id, status_value)
+        return JSONResponse({"error": "bitrix_confirmation_failed"}, status_code=503)
+    logger.info("Bitrix delivery confirmed: channel=%s message_id=%s edna_status=%s",
+                channel.id, message.id, status_value)
     return _ok()
 
 
-async def _mark_read(db: Session, channel: Channel, message: Message) -> None:
-    """Поставить «Просмотрено» под сообщением оператора."""
+async def _confirm_delivery(db: Session, channel: Channel, message: Message) -> None:
+    """Снять ожидание отправки Bitrix по подтверждённому статусу edna."""
     portal: Portal = channel.portal
     # bitrix_chat_id хранит im_chat_id — название историческое, см. models.Message.
     if not (portal and message.line_id and message.bitrix_chat_id and message.im_message_id):
-        logger.warning(
-            "Status READ: сообщению %s не хватает данных открытой линии — метка пропущена",
-            message.id,
-        )
-        return
-    try:
-        await send_delivery_status(
-            portal=portal,
-            db=db,
-            line_id=int(message.line_id),
-            bitrix_chat_id=int(message.bitrix_chat_id),
-            bitrix_message_id=int(message.im_message_id),
-            # Битрикс знает этот диалог по «помеченному» id, а не по голому.
-            chat_id=bitrix_chat_id_for(channel, message.subscriber_identifier or ""),
-        )
-        logger.info("Status READ: сообщение %s помечено просмотренным", message.id)
-    except Exception as e:
-        # Метка — приятное дополнение; её потеря не повод отвечать edna ошибкой.
-        logger.warning("Status READ: не удалось поставить метку: %s: %s", type(e).__name__, e)
+        raise RuntimeError("missing_openline_message_identifiers")
+    await send_delivery_status(
+        portal=portal,
+        db=db,
+        line_id=int(message.line_id),
+        bitrix_chat_id=int(message.bitrix_chat_id),
+        bitrix_message_id=int(message.im_message_id),
+        # Битрикс знает этот диалог по «помеченному» id, а не по голому.
+        chat_id=bitrix_chat_id_for(channel, message.subscriber_identifier or ""),
+    )
 
 
 async def _notify_undelivered(channel: Channel, message: Message, status_value: str) -> None:

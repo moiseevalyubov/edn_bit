@@ -266,12 +266,8 @@ async def _execute_outgoing(channel_id: int, payload: dict) -> None:
         ))
         db.commit()
 
-        # Метку «Просмотрено» здесь больше не ставим. Раньше она уходила прямо
-        # отсюда — то есть по факту «edna приняла наш HTTP-запрос», ещё до того,
-        # как сообщение вообще покидало edna. Оператор видел «Просмотрено» у
-        # непрочитанного (а иногда и у недоставленного) сообщения.
-        # Теперь метку ставит обработчик статусов по реальному `READ` от edna,
-        # см. app/routers/status.py.
+        # A successful POST is not a SENT receipt. Bitrix confirmation is handled
+        # by /status on SENT (or later DELIVERED/READ), never by retrying this send.
     finally:
         db.close()
 

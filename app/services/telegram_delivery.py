@@ -494,7 +494,7 @@ async def execute_task(task_id, session_factory):
                     apply = apply and not (prior in tg.FAILURES and status == "SENT")
                     apply = apply and (status in tg.FAILURES or ranks.get(status, 0) >= ranks.get(prior, 0))
                     if apply:
-                        if status == "READ":
+                        if status in {"SENT", "DELIVERED", "READ"}:
                             params = {
                                 "CONNECTOR": tg.CONNECTOR, "LINE": int(message.line_id), "MESSAGES": [{
                                     "im": {"chat_id": int(message.bitrix_chat_id), "message_id": int(message.im_message_id)},
@@ -503,10 +503,10 @@ async def execute_task(task_id, session_factory):
                                     "chat": {"id": tg.chat_id(channel, message.subscriber_identifier)},
                                 }],
                             }
-                            tg.log_payload("Bitrix READ request", params, channel.id)
+                            tg.log_payload("Bitrix delivery request", params, channel.id)
                             await tg.bitrix_call(channel.portal, db, "imconnector.send.status.delivery", params)
-                            logger.info("Telegram READ forwarded to Bitrix: channel=%s message_id=%s request_id=%s",
-                                        channel.id, message.id, message.edna_request_id)
+                            logger.info("Telegram delivery confirmed to Bitrix: channel=%s message_id=%s request_id=%s edna_status=%s",
+                                        channel.id, message.id, message.edna_request_id, status)
                         elif status in tg.FAILURES:
                             enqueue_notice(db, message, "failed")
                         current["delivery_status"] = status

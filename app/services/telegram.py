@@ -175,7 +175,7 @@ async def bitrix_call(portal, db, method, params):
         remote_error = remote_error or result.get("error")
     safe_error = remote_error if isinstance(remote_error, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", remote_error) else "unknown"
     if method == "imconnector.send.status.delivery":
-        logger.info("Telegram Bitrix READ response: HTTP=%s SUCCESS=%s error_code=%s",
+        logger.info("Telegram Bitrix delivery response: HTTP=%s SUCCESS=%s error_code=%s",
                     response.status_code, result.get("SUCCESS") is True if isinstance(result, dict) else result is True,
                     safe_error if remote_error else "none")
     if method == "imconnector.chat.name.set":

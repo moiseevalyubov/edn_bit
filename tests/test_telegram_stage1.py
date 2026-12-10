@@ -390,7 +390,7 @@ class TelegramCase(TelegramFixture):
         self.assertEqual(len(locks), 2)
         self.assertEqual(locks[0], locks[1], 'Renames for one dialog must serialize across different messages')
 
-    async def test_status_diagnostics_identify_read_and_do_not_mark_sent_as_read(self):
+    async def test_sent_confirms_bitrix_without_waiting_for_read_and_keeps_real_status(self):
         await self.send_queued()
         with patch.object(tg, "send_text", AsyncMock()):
             await worker._process_one_task()
@@ -407,14 +407,60 @@ class TelegramCase(TelegramFixture):
             self.assertIn("Telegram status payload", diagnostic)
             self.assertIn("status=" + state, diagnostic)
             self.assertIn(request_id, diagnostic)
-            if state == "READ":
-                self.assertIn("Telegram READ forwarded to Bitrix", diagnostic)
-                self.assertEqual(self.bitrix.call_args.args[2], "imconnector.send.status.delivery")
-                receipt = self.bitrix.call_args.args[3]['MESSAGES'][0]
-                self.assertEqual(receipt['message']['date'], int(datetime(2026, 11, 18, 23, 56, 48, tzinfo=timezone.utc).timestamp()))
-                self.assertEqual(receipt['message']['id'], [request_id])
-            else:
-                self.bitrix.assert_not_awaited()
+            self.assertIn("Telegram delivery confirmed to Bitrix", diagnostic)
+            self.assertIn("edna_status=" + state, diagnostic)
+            self.assertEqual(self.bitrix.call_args.args[2], "imconnector.send.status.delivery")
+            receipt = self.bitrix.call_args.args[3]['MESSAGES'][0]
+            self.assertEqual(receipt['message']['date'], int(datetime(2026, 11, 18, 23, 56, 48, tzinfo=timezone.utc).timestamp()))
+            self.assertEqual(receipt['message']['id'], [request_id])
+            self.assertEqual(self.rows(tg.SEND)[0][2]['delivery_status'], state)
+
+    async def test_sent_confirmation_retry_and_duplicate_do_not_resend_client_message(self):
+        await self.send_queued()
+        with patch.object(tg, "send_text", AsyncMock()) as send:
+            await worker._process_one_task()
+            self.bitrix.reset_mock()
+            self.bitrix.side_effect = tg.TelegramError("bitrix_offline", retryable=True)
+            with self.Session() as db:
+                request_id = db.query(Message).filter_by(direction="outgoing").one().edna_request_id
+            for _ in range(2):
+                response = await self.client.post("/status/tg-token", json={"requestId": request_id, "status": "SENT"})
+                self.assertEqual(response.status_code, 200)
+            await worker._process_one_task()
+            self.assertEqual(len(self.rows(tg.STATUS)), 1)
+            self.assertEqual(self.rows(tg.STATUS)[0][1], "pending")
+            self.assertNotIn("delivery_status", self.rows(tg.SEND)[0][2])
+            self.assertEqual(self.rows(tg.NOTICE), [])
+            with self.Session() as db:
+                db.get(MessageDeliveryTask, self.rows(tg.STATUS)[0][0]).next_attempt_at = datetime.utcnow() - timedelta(seconds=1)
+                db.commit()
+            self.bitrix.side_effect = None
+            await worker._process_one_task()
+            # Long-unread messages have no local timeout/error transition.
+            with self.Session() as db:
+                task = db.get(MessageDeliveryTask, self.rows(tg.SEND)[0][0])
+                task.updated_at = datetime.utcnow() - timedelta(days=1)
+                db.commit()
+            await worker._reset_stale_tasks()
+            self.assertEqual(self.rows(tg.SEND)[0][1], "sent")
+            self.assertEqual(self.rows(tg.SEND)[0][2]["delivery_status"], "SENT")
+            self.assertEqual(self.rows(tg.NOTICE), [])
+            self.assertFalse(await worker._process_one_task())
+            send.assert_awaited_once()
+            self.assertEqual(self.bitrix.await_count, 2)
+
+    async def test_real_failure_after_sent_still_notifies_operator(self):
+        await self.send_queued()
+        with patch.object(tg, "send_text", AsyncMock()):
+            await worker._process_one_task()
+        with self.Session() as db:
+            request_id = db.query(Message).filter_by(direction="outgoing").one().edna_request_id
+        for state in ("SENT", "FAILED"):
+            await self.client.post("/status/tg-token", json={"requestId": request_id, "status": state})
+            await worker._process_one_task()
+        self.assertEqual(self.rows(tg.SEND)[0][1], "failed")
+        self.assertEqual(self.rows(tg.SEND)[0][2]["delivery_status"], "FAILED")
+        self.assertEqual(len(self.rows(tg.NOTICE)), 1)
 
     async def test_retired_switch_cannot_disable_incoming_or_enable_telegram_crm(self):
         with patch.dict(os.environ, {"TELEGRAM_ENABLED": "0"}):
