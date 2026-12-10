@@ -162,6 +162,37 @@ class ProviderTests(OutreachCase, unittest.IsolatedAsyncioTestCase):
         with self.Session() as db:
             self.assertTrue(db.get(Channel, telegram_id).is_active)
 
+    async def test_whatsapp_registers_without_new_flag_and_disconnect_preserves_max(self):
+        with self.Session() as db:
+            wa = Channel(portal_id=self.portal_id, name="WA sales", sender="wa-sales", api_key="synthetic",
+                         channel_type="WHATSAPP_MESSENGER", is_active=True)
+            db.add(wa)
+            db.commit()
+            wa_id = wa.id
+        max_code, wa_code = "edna_max_" + str(self.channel_id), "edna_whatsapp_messenger_" + str(wa_id)
+        await self.prepare()
+        await self.sync()
+        self.assertEqual(set(self.remote), {max_code, wa_code})
+        max_before = self.remote[max_code].copy()
+        self.assertEqual(self.remote[wa_code]["NAME"], "WA sales в приложении WhatsApp Messenger от edna")
+        self.assertEqual(self.remote[wa_code]["HANDLER"], "https://app.invalid/crm/messages/send")
+        with self.Session() as db:
+            db.get(Channel, wa_id).name = "WA renamed"
+            stage_provider(db, db.get(Portal, self.portal_id), db.get(Channel, wa_id))
+            db.commit()
+        await self.sync()
+        self.assertEqual(self.remote[wa_code]["NAME"], "WA renamed в приложении WhatsApp Messenger от edna")
+        with self.Session() as db:
+            db.get(Channel, wa_id).is_active = False
+            stage_provider(db, db.get(Portal, self.portal_id), db.get(Channel, wa_id))
+            db.commit()
+        await self.prepare()
+        await self.sync()
+        self.assertEqual(set(self.remote), {max_code})
+        self.assertEqual(self.remote[max_code], max_before)
+        with self.Session() as db:
+            self.assertFalse(db.get(Channel, wa_id).is_active)
+
     async def test_telegram_with_missing_messageservice_scope_registers_neither_sender(self):
         with self.Session() as db:
             db.get(Channel, self.channel_id).channel_type = "TELEGRAM"

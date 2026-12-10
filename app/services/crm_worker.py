@@ -13,6 +13,7 @@ from app.services.crm_outreach import set_desired_status
 from app.services.crm_locks import operation_lock as _status_lock
 from app.services.maxbot import send_message_max
 from app.services import telegram
+from app.services import whatsapp
 from app.services.crm_channels import outreach_capability
 from app.services.task_types import SEND_CRM_TO_EDNA, UPDATE_CRM_STATUS
 
@@ -122,11 +123,14 @@ async def _send(task_id, session_factory):
         if channel_type == "TELEGRAM":
             result = await telegram.send_text_to_phone(
                 args["api_key"], args["sender"], args["to_value"], args["text"], args["out_message_id"])
+        elif channel_type == "WHATSAPP_MESSENGER":
+            result = await whatsapp.send_text_to_phone(
+                args["api_key"], args["sender"], args["to_value"], args["text"], args["out_message_id"])
         else:
             result = await send_message_max(**args)
         if not isinstance(result, dict) or result.get("outMessageId") != args["out_message_id"]:
             outcome, error = "uncertain", "edna_response_id_mismatch"
-    except telegram.TelegramError as exc:
+    except (telegram.TelegramError, whatsapp.WhatsAppError) as exc:
         outcome = "uncertain" if exc.uncertain else "retry" if exc.retryable else "failed"
         error = exc.code
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):

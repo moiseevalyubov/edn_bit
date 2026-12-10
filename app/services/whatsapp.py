@@ -228,3 +228,10 @@ async def send_text(api_key, sender, address, text, out_message_id):
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_LENGTH:
         raise WhatsAppError("invalid_text")
     return await send_content(api_key, sender, address, {"type": "TEXT", "text": text}, out_message_id)
+
+
+async def send_text_to_phone(api_key, sender, phone, text, out_message_id):
+    if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_LENGTH:
+        raise WhatsAppError("invalid_text")
+    return await send_content(api_key, sender, phone, {"type": "TEXT", "text": text}, out_message_id,
+                              address_type="PHONE")

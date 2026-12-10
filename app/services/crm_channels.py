@@ -16,6 +16,7 @@ class OutreachCapability:
 CAPABILITIES = {
     "MAX": OutreachCapability("edna_max", "MAX от edna", "PHONE", frozenset({"TEXT"})),
     "TELEGRAM": OutreachCapability("edna_telegram", "Telegram от edna", "PHONE", frozenset({"TEXT"}), 4096),
+    "WHATSAPP_MESSENGER": OutreachCapability("edna_whatsapp_messenger", "WhatsApp Messenger от edna", "PHONE", frozenset({"TEXT"}), 4096),
 }
 
 

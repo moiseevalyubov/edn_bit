@@ -105,6 +105,10 @@ def accept_crm_message(db: Session, data: dict) -> CrmOutgoingMessage:
     capability = outreach_capability(channel)
     if not text.strip() or len(text) > (capability.max_text_length if capability else MAX_TEXT_LENGTH):
         invalid = "invalid_text"
+    if (channel.channel_type or "").upper() == "WHATSAPP_MESSENGER" and any(
+        data.get(field) for field in ("files", "message_files", "attachments")
+    ):
+        invalid = "unsupported_content"
 
     existing = db.query(CrmOutgoingMessage).filter_by(
         portal_id=portal.id, provider_code=code, bitrix_message_id=message_id,

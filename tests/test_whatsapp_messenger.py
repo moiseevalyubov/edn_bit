@@ -163,7 +163,7 @@ class WhatsAppCase(WhatsAppFixture):
                            user_name="WhatsApp only", content_type="TEXT"))
             db.flush()
             self.assertEqual(_known_user_name(db, channel, "123"), (None, None))
-            self.assertIsNone(outreach_capability(channel))
+            self.assertEqual(outreach_capability(channel).content_types, frozenset({"TEXT"}))
 
     async def test_reply_dedup_transport_and_credentials_not_persisted(self):
         await self.send_queued()

@@ -232,7 +232,7 @@ app.include_router(crm_management.router)
 @app.get("/health")
 def health():
     return {"status": "ok", "openline_ack": "sent-v1", "wa_identity": "primary-v1", "wa_ack": "delivered-v1",
-            "wa_media": "outgoing-v1"}
+            "wa_media": "outgoing-v1", "wa_crm": "phone-text-v1"}
 
 
 @app.on_event("startup")
