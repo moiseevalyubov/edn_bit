@@ -223,7 +223,7 @@ class WhatsAppCase(WhatsAppFixture):
         self.assertEqual(notice["disable_crm"], "Y")
         self.assertIn("только текст", notice["text"])
 
-    async def test_read_only_and_late_failure_cannot_override_it(self):
+    async def test_delivered_confirms_before_read_and_late_failure_cannot_override_it(self):
         await self.send_queued()
         with patch.object(wa, "send_text", AsyncMock()):
             await worker._process_one_task()
@@ -231,13 +231,14 @@ class WhatsAppCase(WhatsAppFixture):
             message = db.query(Message).filter_by(direction="outgoing").one()
             request_id = message.edna_request_id
         self.bitrix.reset_mock()
-        for status_value in ("SENT", "DELIVERED", "READ", "READ", "UNDELIVERED", "SENT"):
+        for status_value, expected_calls in (("SENT", 0), ("DELIVERED", 1), ("DELIVERED", 1),
+                                             ("READ", 2), ("READ", 2), ("UNDELIVERED", 2), ("SENT", 2)):
             response = await self.client.post("/status/wa-token", json={
                 "requestId": request_id, "subject": "test-sender", "subjectId": 78,
                 "status": status_value, "statusAt": "2026-11-20T10:00:00Z"})
             self.assertEqual(response.status_code, 200, response.text)
             await worker._process_one_task()
-        self.assertEqual(self.bitrix.await_count, 1)
+            self.assertEqual(self.bitrix.await_count, expected_calls, status_value)
         self.assertEqual(self.bitrix.call_args.args[2], "imconnector.send.status.delivery")
         params = self.bitrix.call_args.args[3]
         self.assertEqual(params["CONNECTOR"], wa.CONNECTOR)
@@ -245,6 +246,45 @@ class WhatsAppCase(WhatsAppFixture):
         self.assertEqual(params["MESSAGES"][0]["message"]["id"], [request_id])
         self.assertEqual(self.rows(wa.NOTICE), [])
         self.assertEqual(self.rows(wa.SEND)[0][2]["delivery_status"], "READ")
+
+    async def test_delivery_confirmation_retry_does_not_resend_to_device(self):
+        await self.send_queued()
+        with patch.object(wa, "send_text", AsyncMock()) as send:
+            await worker._process_one_task()
+            with self.Session() as db:
+                request_id = db.query(Message).filter_by(direction="outgoing").one().edna_request_id
+            self.bitrix.reset_mock()
+            self.bitrix.side_effect = wa.WhatsAppError("bitrix_transport_error", retryable=True)
+            response = await self.client.post("/status/wa-token", json={"requestId": request_id, "status": "DELIVERED"})
+            self.assertEqual(response.status_code, 200)
+            await worker._process_one_task()
+            self.assertEqual(self.rows(wa.STATUS)[0][1], "pending")
+            self.assertNotEqual(self.rows(wa.SEND)[0][2].get("delivery_status"), "DELIVERED")
+            with self.Session() as db:
+                task = db.query(MessageDeliveryTask).filter_by(task_type=wa.STATUS).one()
+                task.next_attempt_at = datetime.utcnow() - timedelta(seconds=1)
+                db.commit()
+            self.bitrix.side_effect = None
+            await worker._process_one_task()
+            self.assertEqual(send.await_count, 1)
+        self.assertEqual(self.rows(wa.STATUS)[0][1], "sent")
+        self.assertEqual(self.rows(wa.SEND)[0][2]["delivery_status"], "DELIVERED")
+        self.assertEqual(self.bitrix.await_count, 2)
+
+    async def test_undelivered_without_delivery_still_notifies_operator(self):
+        await self.send_queued()
+        with patch.object(wa, "send_text", AsyncMock()):
+            await worker._process_one_task()
+        with self.Session() as db:
+            request_id = db.query(Message).filter_by(direction="outgoing").one().edna_request_id
+        self.bitrix.reset_mock()
+        for status_value in ("SENT", "UNDELIVERED"):
+            response = await self.client.post("/status/wa-token", json={"requestId": request_id, "status": status_value})
+            self.assertEqual(response.status_code, 200)
+            await worker._process_one_task()
+        self.bitrix.assert_not_awaited()
+        self.assertEqual(self.rows(wa.SEND)[0][2]["delivery_status"], "UNDELIVERED")
+        self.assertEqual(len(self.rows(wa.NOTICE)), 1)
 
     async def test_disconnect_prevents_post_but_accepts_late_read(self):
         await self.send_queued()

@@ -384,7 +384,11 @@ async def execute_task(task_id, session_factory):
                     apply = apply and not (prior in wa.FAILURES and status == "SENT")
                     apply = apply and (status in wa.FAILURES or ranks.get(status, 0) >= ranks.get(prior, 0))
                     if apply:
-                        if status == "READ":
+                        # Bitrix times out unconfirmed messages even when they
+                        # arrived on a device. WA provides real DELIVERED, so
+                        # acknowledge it without waiting for the client's READ.
+                        # This API also sets Bitrix's visual read indicator.
+                        if status in {"DELIVERED", "READ"}:
                             params = {
                                 "CONNECTOR": wa.CONNECTOR, "LINE": int(message.line_id), "MESSAGES": [{
                                     "im": {"chat_id": int(message.bitrix_chat_id), "message_id": int(message.im_message_id)},
@@ -393,10 +397,10 @@ async def execute_task(task_id, session_factory):
                                     "chat": {"id": wa.chat_id(channel, message.subscriber_identifier)},
                                 }],
                             }
-                            wa.log_payload("Bitrix READ request", params, channel.id)
+                            wa.log_payload("Bitrix delivery request", params, channel.id)
                             await wa.bitrix_call(channel.portal, db, "imconnector.send.status.delivery", params)
-                            logger.info("WhatsApp READ forwarded to Bitrix: channel=%s message_id=%s request_id=%s",
-                                        channel.id, message.id, message.edna_request_id)
+                            logger.info("WhatsApp delivery confirmed to Bitrix: channel=%s message_id=%s request_id=%s edna_status=%s",
+                                        channel.id, message.id, message.edna_request_id, status)
                         elif status in wa.FAILURES:
                             enqueue_notice(db, message, "failed")
                         current["delivery_status"] = status
