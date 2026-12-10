@@ -213,7 +213,10 @@ class WhatsAppCase(WhatsAppFixture):
         self.assertIn("Caption", item["message"]["text"])
         self.assertNotIn("files", item["message"])
         event = self.event()
-        event["data"]["MESSAGES"][0]["message"]["files"] = [{"name": "a.pdf", "downloadLink": "https://portal.invalid/file?SIGN=secret"}]
+        event["data"]["MESSAGES"][0]["message"]["files"] = [
+            {"name": "a.pdf", "downloadLink": "https://portal.invalid/file?SIGN=secret"},
+            {"name": "b.pdf", "downloadLink": "https://portal.invalid/file?SIGN=secret2"},
+        ]
         await self.client.post("/handler", json=event)
         task = self.rows(wa.SEND)[0]
         self.assertEqual(task[1], "failed")
@@ -221,7 +224,7 @@ class WhatsAppCase(WhatsAppFixture):
         await worker._process_one_task()
         notice = self.bitrix.call_args.args[3]["MESSAGES"][0]["message"]
         self.assertEqual(notice["disable_crm"], "Y")
-        self.assertIn("только текст", notice["text"])
+        self.assertIn("по одному", notice["text"])
 
     async def test_delivered_confirms_before_read_and_late_failure_cannot_override_it(self):
         await self.send_queued()

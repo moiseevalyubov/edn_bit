@@ -20,7 +20,7 @@ from app.services.file_cache import store as cache_file
 from app.services.rate_limiter import rate_limiter
 from app.services import telegram
 from app.services import whatsapp
-from app.services.whatsapp_delivery import accept_outgoing as accept_whatsapp_outgoing
+from app.services.whatsapp_delivery import accept_outgoing_with_media as accept_whatsapp_outgoing
 from app.services.crm_auth import has_telegram_channel, has_whatsapp_channel
 from app.services.telegram_delivery import accept_outgoing_with_media as accept_telegram_outgoing
 
@@ -168,7 +168,7 @@ async def handler(request: Request, db: Session = Depends(get_db)):
         if event != "ONIMCONNECTORMESSAGEADD":
             return JSONResponse({"status": "ok"})
         try:
-            accept_whatsapp_outgoing(db, portal, data)
+            await accept_whatsapp_outgoing(db, portal, data)
         except whatsapp.WhatsAppError as exc:
             db.rollback()
             logger.warning("WhatsApp operator event rejected: portal=%s code=%s", portal.id, exc.code)

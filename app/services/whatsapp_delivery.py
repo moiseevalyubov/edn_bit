@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import settings
 from app.models import Channel, Message, MessageDeliveryTask, Portal
 from app.services import whatsapp as wa
+from app.services import whatsapp_files
 from app.services.crm_locks import operation_lock
 from app.services.sanitize import sanitize_name, sanitize_text
 
@@ -145,7 +146,7 @@ def _log_incoming(saved):
         logger.info("WhatsApp incoming saved: channel=%s message_id=%s external_id=%s name_source=%s", *saved)
 
 
-def accept_outgoing(db, portal, data):
+def accept_outgoing(db, portal, data, *, media_jobs=None):
     if portal.uninstalled_at is not None:
         raise wa.WhatsAppError("channel_unavailable")
     if not portal.app_token:
@@ -220,10 +221,39 @@ def accept_outgoing(db, portal, data):
             "message_id": message.id, "chat_id": external_chat, "content_hash": content_hash,
             "attempt_started": False,
         })
-        if files or not text or len(text) > wa.MAX_TEXT_LENGTH:
+        if files and len(files) == 1 and media_jobs is not None and len(text) <= wa.MAX_TEXT_LENGTH:
+            media_jobs.append((task, message, files[0]))
+        elif files or not text or len(text) > wa.MAX_TEXT_LENGTH:
             task.status, task.last_error = "failed", "whatsapp_text_only_or_invalid_text"
             enqueue_notice(db, message, "unsupported")
         _flush(db)  # Make duplicates inside this very batch visible with autoflush=False.
+    if media_jobs is None:
+        _commit(db)
+
+
+async def accept_outgoing_with_media(db, portal, data):
+    jobs = []
+    accept_outgoing(db, portal, data, media_jobs=jobs)
+    for task, message, file in jobs:
+        try:
+            endpoint = urlsplit(portal.client_endpoint or "")
+            if endpoint.scheme != "https" or not endpoint.hostname:
+                raise wa.WhatsAppError("invalid_portal_endpoint")
+            url = file.get("downloadLink") or file.get("link")
+            content, mime = await whatsapp_files.download(url, {endpoint.hostname})
+            key, media_type = whatsapp_files.store(db, message, content, mime, file.get("name"))
+            message.content_type = media_type
+            payload = json.loads(task.payload)
+            payload.update(file_key=key, media_type=media_type)
+            task.payload = _json(payload)
+            _flush(db)
+        except wa.WhatsAppError as exc:
+            if exc.retryable:
+                raise  # Roll back the batch; do not persist a transient SIGN URL.
+            task.status, task.last_error = "failed", exc.code
+            enqueue_notice(db, message, "media")
+            logger.warning("WhatsApp outgoing file rejected: channel=%s message_id=%s code=%s",
+                           message.channel_id, message.id, exc.code)
     _commit(db)
 
 
@@ -287,7 +317,8 @@ async def _deliver(db, message, phone=None, *, notice=None):
         content.update(id="wa-notice:%s:%s" % (message.id, notice), disable_crm="Y")
         content["text"] = {
             "uncertain": "Результат отправки в WhatsApp неизвестен. Не отправляйте повторно до проверки в поддержке edna: клиент мог уже получить сообщение.",
-            "unsupported": "Сообщение не отправлено в WhatsApp. Сейчас поддерживается только текст до 4096 символов. Отправьте текст без вложений.",
+            "unsupported": "Сообщение не отправлено в WhatsApp. Поддерживаются текст до 4096 символов или одно изображение, видео MP4 либо документ до 64 МБ с подписью. Прикрепите вложения по одному.",
+            "media": "Файл не отправлен в WhatsApp: не удалось безопасно загрузить вложение. Проверьте формат и размер (до 64 МБ) и прикрепите файл заново.",
         }.get(notice, "Сообщение не доставлено клиенту в WhatsApp. Обратитесь в поддержку edna.")
     await wa.bitrix_call(portal, db, "imconnector.send.messages", {
         "CONNECTOR": wa.CONNECTOR, "LINE": int(message.line_id),
@@ -368,8 +399,15 @@ async def execute_task(task_id, session_factory):
                     channel = db.query(Channel).filter_by(id=task.channel_id).populate_existing().with_for_update(key_share=True).one()
                     if not channel.is_active or portal.uninstalled_at is not None:
                         raise wa.WhatsAppError("channel_unavailable")
-                    await wa.send_text(channel.api_key, channel.sender, message.subscriber_identifier,
-                                       message.text, message.edna_request_id)
+                    if payload.get("file_key"):
+                        content = whatsapp_files.outgoing_content(db, payload["file_key"], message)
+                        await wa.send_content(channel.api_key, channel.sender, message.subscriber_identifier,
+                                              content, message.edna_request_id)
+                    elif message.content_type != "TEXT":
+                        raise wa.WhatsAppError("media_file_unavailable")
+                    else:
+                        await wa.send_text(channel.api_key, channel.sender, message.subscriber_identifier,
+                                           message.text, message.edna_request_id)
                 elif task.task_type == wa.STATUS:
                     source = db.query(MessageDeliveryTask).filter_by(task_type=wa.SEND, channel_id=channel.id,
                         dedup_key="wa:out:%s:%s" % (channel.portal_id, message.im_message_id)).first()

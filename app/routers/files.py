@@ -8,6 +8,7 @@ from urllib.parse import quote
 from app.services.file_cache import get as get_cached_file, verify_signed_url
 from app.database import get_db
 from app.services import telegram_files, telegram
+from app.services import whatsapp_files, whatsapp
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -20,20 +21,21 @@ async def serve_file(
     expires: int | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
-    """Serve HMAC-protected legacy cache or durable Telegram media."""
+    """Serve HMAC-protected legacy cache or durable Telegram/WA media."""
     if token is None or expires is None:
         raise HTTPException(status_code=403, detail="Access denied")
     if not verify_signed_url(file_key, token, expires):
         raise HTTPException(status_code=403, detail="Access denied")
-    if file_key.startswith("tg-"):
+    if file_key.startswith(("tg-", "wa-")):
+        is_wa = file_key.startswith("wa-")
         try:
-            entry = telegram_files.get(db, file_key)
-        except telegram.TelegramError:
+            entry = whatsapp_files.get(db, file_key) if is_wa else telegram_files.get(db, file_key)
+        except (telegram.TelegramError, whatsapp.WhatsAppError):
             raise HTTPException(status_code=404, detail="File not found") from None
         disposition = "inline" if entry.content_type.startswith("image/") else "attachment"
         content = entry.content
-        logger.info("Serving Telegram file: message_id=%s bytes=%s mime=%s",
-                    entry.message_id, len(content), entry.content_type)
+        logger.info("Serving %s file: message_id=%s bytes=%s mime=%s",
+                    "WhatsApp" if is_wa else "Telegram", entry.message_id, len(content), entry.content_type)
         return Response(content=content, media_type=entry.content_type, headers={
             "Content-Disposition": disposition + "; filename*=UTF-8''" + quote(entry.name, safe=""),
             "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store",
