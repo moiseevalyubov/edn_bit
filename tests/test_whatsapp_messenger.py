@@ -1,4 +1,4 @@
-"""Synthetic WhatsApp API assumptions; live acceptance is still pending."""
+"""WhatsApp contracts, including anonymized shapes verified on a live channel."""
 import os
 import unittest
 
@@ -83,6 +83,38 @@ class WhatsAppFixture(DatabaseCase, unittest.IsolatedAsyncioTestCase):
 
 
 class WhatsAppCase(WhatsAppFixture):
+    async def test_live_incoming_primary_identifier_phone_and_display_name(self):
+        data = self.payload()
+        data["subscriber"]["identifiers"] = [{"type": "PHONE", "value": "79990000001"}]
+        data["userInfo"] = {"userName": None, "displayName": "Test Display", "firstName": None, "lastName": None}
+        for _ in range(2):
+            response = await self.client.post("/incoming/wa-token", json=data)
+            self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(self.rows(wa.RECEIVE)), 1)
+        await worker._process_one_task()
+        item = self.bitrix.call_args.args[3]["MESSAGES"][0]
+        self.assertEqual(item["user"]["name"], "Test Display")
+        self.assertEqual(item["user"]["phone"], "+79990000001")
+        with self.Session() as db:
+            message = db.query(Message).filter_by(direction="incoming").one()
+            self.assertEqual(message.subscriber_identifier, data["subscriber"]["identifier"])
+            self.assertEqual(message.subscriber_id_type, "WHATSAPP_MESSENGER_ID")
+        await self.client.post("/handler", json=self.event())
+        with patch.object(wa, "send_text", AsyncMock()) as send:
+            await worker._process_one_task()
+        self.assertEqual(send.call_args.args[2], data["subscriber"]["identifier"])
+
+    async def test_primary_identifier_without_phone_and_invalid_fallback(self):
+        data = self.payload()
+        data["subscriber"]["identifiers"] = []
+        self.assertEqual(wa.incoming_identity(data), (data["subscriber"]["identifier"], None))
+        for value in (None, "", "bad id", True, "x" * 129):
+            with self.subTest(value=value):
+                data["subscriber"]["identifier"] = value
+                response = await self.client.post("/incoming/wa-token", json=data)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.rows(wa.RECEIVE), [])
+
     async def test_incoming_dedup_phone_name_and_own_connector(self):
         data = self.payload()
         data["subscriber"]["identifiers"].append({"type": "PHONE", "value": "79990000001"})
@@ -401,7 +433,7 @@ class WhatsAppTransportTests(unittest.IsolatedAsyncioTestCase):
         def respond(request):
             requests.append(request)
             data = json.loads(request.content)
-            return httpx.Response(200, json={"outMessageId": data["outMessageId"], "whatsappMessengerId": data["to"]["value"]})
+            return httpx.Response(200, json={"outMessageId": data["outMessageId"], "waMessengerId": data["to"]["value"]})
         client_factory = httpx.AsyncClient
         with patch.object(wa.httpx, "AsyncClient", side_effect=lambda: client_factory(transport=httpx.MockTransport(respond))):
             await wa.send_text("synthetic", "sender", "opaque:123@wa", "Hello", "request-1")
@@ -419,3 +451,22 @@ class WhatsAppTransportTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(wa.WhatsAppError) as caught:
                     await wa.send_text("synthetic", "sender", "123", "Hello", "request-1")
             self.assertEqual((caught.exception.retryable, caught.exception.uncertain), (retryable, uncertain))
+
+    async def test_both_recipient_spellings_are_validated(self):
+        client_factory = httpx.AsyncClient
+        for fields, accepted in (({"waMessengerId": "123"}, True),
+                                 ({"whatsappMessengerId": "123"}, True),
+                                 ({"waMessengerId": "other"}, False),
+                                 ({"waMessengerId": "123", "whatsappMessengerId": "other"}, False),
+                                 ({"waMessengerId": True}, False)):
+            with self.subTest(fields=fields):
+                def respond(request):
+                    return httpx.Response(200, json={"outMessageId": "request-1", **fields})
+                with patch.object(wa.httpx, "AsyncClient", side_effect=lambda: client_factory(transport=httpx.MockTransport(respond))):
+                    if accepted:
+                        await wa.send_text("synthetic", "sender", "123", "Hello", "request-1")
+                    else:
+                        with self.assertRaises(wa.WhatsAppError) as caught:
+                            await wa.send_text("synthetic", "sender", "123", "Hello", "request-1")
+                        self.assertEqual(caught.exception.code, "edna_recipient_mismatch")
+                        self.assertTrue(caught.exception.uncertain)

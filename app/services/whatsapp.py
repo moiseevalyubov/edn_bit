@@ -166,11 +166,14 @@ async def send_content(api_key, sender, address, content, out_message_id, *, add
         raise WhatsAppError("edna_invalid_response", uncertain=True) from None
     if not isinstance(result, dict) or result.get("outMessageId") != out_message_id:
         raise WhatsAppError("edna_response_id_mismatch", uncertain=True)
-    recipient_field = "whatsappMessengerId" if address_type == "WHATSAPP_MESSENGER_ID" else "phone"
-    recipient = result.get(recipient_field)
-    if recipient is not None and (not isinstance(recipient, (str, int)) or isinstance(recipient, bool)
-                                  or str(recipient) != address):
-        raise WhatsAppError("edna_recipient_mismatch", uncertain=True)
+    # Live WA response uses waMessengerId. Validate the older spelling too
+    # when present so a contradictory recipient is never silently accepted.
+    recipient_fields = ("waMessengerId", "whatsappMessengerId") if address_type == "WHATSAPP_MESSENGER_ID" else ("phone",)
+    for field in recipient_fields:
+        recipient = result.get(field)
+        if recipient is not None and (not isinstance(recipient, (str, int)) or isinstance(recipient, bool)
+                                      or str(recipient) != address):
+            raise WhatsAppError("edna_recipient_mismatch", uncertain=True)
     return result
 
 
@@ -187,13 +190,17 @@ def messenger_id(value):
 
 
 def incoming_identity(data):
-    # WA-A02: assumed Telegram-shaped webhook; require an explicit typed ID.
+    # Live WA webhook (2026-12-10) supplies its reply address in identifier,
+    # while identifiers may contain only PHONE. Reply by this address was
+    # verified on a device with to.type=WHATSAPP_MESSENGER_ID.
     subscriber = data.get("subscriber")
     identities = subscriber.get("identifiers") if isinstance(subscriber, dict) else None
     if not isinstance(identities, list):
         raise WhatsAppError("whatsapp_identifier_type_required")
     addresses = {messenger_id(i.get("value")) for i in identities
                  if isinstance(i, dict) and i.get("type") == "WHATSAPP_MESSENGER_ID"}
+    if not addresses and all(isinstance(i, dict) and i.get("type") == "PHONE" for i in identities):
+        addresses.add(messenger_id(subscriber.get("identifier")))
     if len(addresses) != 1:
         raise WhatsAppError("whatsapp_identifier_required")
     phones = set()
