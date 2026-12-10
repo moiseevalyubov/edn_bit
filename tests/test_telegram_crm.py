@@ -29,9 +29,6 @@ from app.services.task_types import SEND_CRM_TO_EDNA, UPDATE_CRM_STATUS
 class TelegramCrmTests(OutreachCase, unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         super().setUp()
-        self.telegram_flag = patch.object(settings, "crm_telegram_outreach_enabled", True)
-        self.telegram_flag.start()
-        self.addCleanup(self.telegram_flag.stop)
         with self.Session() as db:
             channel = db.get(Channel, self.channel_id)
             channel.channel_type, channel.subject_id = "TELEGRAM", 78
@@ -108,9 +105,9 @@ class TelegramCrmTests(OutreachCase, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.snapshot(self.receive(data))["send_state"], "failed")
         self.assertEqual(len(self.tasks(SEND_CRM_TO_EDNA)), 1)
 
-    async def test_stop_control_blocks_new_send_but_acknowledges_existing_receipt(self):
+    async def test_common_crm_stop_blocks_new_send_but_acknowledges_existing_receipt(self):
         message_id = self.receive()
-        with patch.object(settings, "crm_telegram_outreach_enabled", False), \
+        with patch.object(settings, "crm_outreach_enabled", False), \
              patch.object(tg, "send_text_to_phone", AsyncMock()) as send:
             self.assertEqual(self.receive(), message_id)
             with self.assertRaises(CrmRequestError):
@@ -144,13 +141,12 @@ class TelegramCrmTests(OutreachCase, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.callback(message_id, **extra)).status_code, 422)
             self.assertEqual(self.snapshot(message_id)["send_state"], "queued")
 
-    async def test_late_status_after_disconnect_and_stop_is_saved(self):
+    async def test_late_status_after_disconnect_is_saved(self):
         message_id = self.receive()
         with self.Session() as db:
             db.get(Channel, self.channel_id).is_active = False
             db.commit()
-        with patch.object(settings, "crm_telegram_outreach_enabled", False):
-            result = await self.callback(message_id)
+        result = await self.callback(message_id)
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(self.snapshot(message_id)["send_state"], "read")
 

@@ -1,8 +1,6 @@
 """Explicit capabilities: adding a channel type never falls through to MAX."""
 from dataclasses import dataclass
 
-from app.config import settings
-
 
 @dataclass(frozen=True)
 class OutreachCapability:
@@ -21,7 +19,4 @@ CAPABILITIES = {
 
 
 def outreach_capability(channel):
-    kind = (channel.channel_type or "").upper()
-    if kind == "TELEGRAM" and not settings.crm_telegram_outreach_enabled:
-        return None
-    return CAPABILITIES.get(kind)
+    return CAPABILITIES.get((channel.channel_type or "").upper())

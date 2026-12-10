@@ -17,9 +17,6 @@ class Settings(BaseSettings):
     # #22: working CRM outreach stays off until the staged implementation and
     # portal checks are complete. These are deployment controls, not UI steps.
     crm_outreach_enabled: bool = False
-    # Independent rollout/stop control for Telegram from CRM. Open Lines and
-    # late CRM delivery receipts stay available when this is off.
-    crm_telegram_outreach_enabled: bool = False
     # Temporary preprod comparison: only this channel serves outgoing Telegram
     # bytes through the existing MAX memory cache. Zero disables the probe.
     telegram_media_legacy_cache_channel_id: int = 0
@@ -30,12 +27,14 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def ignore_retired_telegram_switch(cls, values):
-        # Existing .env files may still contain the retired switch. Accept it
-        # without letting either 0 or 1 control Telegram availability.
+        # Existing .env files may still contain retired Telegram switches.
+        # Accept them without letting either 0 or 1 control availability.
         if isinstance(values, dict):
             values = dict(values)
             values.pop("telegram_enabled", None)
             values.pop("TELEGRAM_ENABLED", None)
+            values.pop("crm_telegram_outreach_enabled", None)
+            values.pop("CRM_TELEGRAM_OUTREACH_ENABLED", None)
         return values
 
 

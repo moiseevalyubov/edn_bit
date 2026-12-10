@@ -120,8 +120,6 @@ def accept_crm_message(db: Session, data: dict) -> CrmOutgoingMessage:
 
     if not settings.crm_outreach_enabled or not portal.crm_outreach_enabled:
         raise CrmRequestError("feature_disabled", 404)
-    if (channel.channel_type or "").upper() == "TELEGRAM" and not settings.crm_telegram_outreach_enabled:
-        raise CrmRequestError("feature_disabled", 404)
     if not channel.is_active or provider.desired_state != "present":
         invalid = "channel_disabled"
     elif capability is None:

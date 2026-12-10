@@ -88,10 +88,12 @@ class TelegramCase(TelegramFixture):
     def test_retired_switch_in_dotenv_is_ignored_for_both_values(self):
         with TemporaryDirectory() as directory:
             env_file = Path(directory) / ".env"
-            for value in ("0", "1"):
-                env_file.write_text("TELEGRAM_ENABLED=" + value + "\n", encoding="utf-8")
-                config = Settings(_env_file=env_file)
-                self.assertNotIn("telegram_enabled", config.model_dump())
+            for variable in ("TELEGRAM_ENABLED", "CRM_TELEGRAM_OUTREACH_ENABLED"):
+                for value in ("0", "1"):
+                    with self.subTest(variable=variable, value=value):
+                        env_file.write_text(variable + "=" + value + "\n", encoding="utf-8")
+                        config = Settings(_env_file=env_file)
+                        self.assertNotIn(variable.lower(), config.model_dump())
 
     async def test_max_only_portal_keeps_legacy_auth_and_event_token_refresh(self):
         from app.services.crm_auth import require_channel_admin
@@ -462,13 +464,13 @@ class TelegramCase(TelegramFixture):
         self.assertEqual(self.rows(tg.SEND)[0][2]["delivery_status"], "FAILED")
         self.assertEqual(len(self.rows(tg.NOTICE)), 1)
 
-    async def test_retired_switch_cannot_disable_incoming_or_enable_telegram_crm(self):
-        with patch.dict(os.environ, {"TELEGRAM_ENABLED": "0"}):
+    async def test_retired_switch_cannot_disable_incoming_or_bypass_common_crm(self):
+        with patch.dict(os.environ, {"TELEGRAM_ENABLED": "0", "CRM_TELEGRAM_OUTREACH_ENABLED": "0"}):
             self.assertNotIn("telegram_enabled", Settings.model_fields)
             self.assertEqual((await self.client.post("/incoming/tg-token", json=self.payload())).status_code, 200)
         with self.Session() as db:
             channel, portal = db.get(Channel, self.channel_id), db.get(Portal, self.portal_id)
-            self.assertIsNone(outreach_capability(channel))
+            self.assertEqual(outreach_capability(channel).content_types, frozenset({"TEXT"}))
             self.assertIsNone(stage_provider(db, portal, channel))
 
     async def test_no_line_or_uninstalled_does_not_acknowledge_lost_message(self):

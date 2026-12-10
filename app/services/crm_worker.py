@@ -97,11 +97,6 @@ async def _send(task_id, session_factory):
             db.commit()
             return
         channel_type = (channel.channel_type or "").upper() if channel else ""
-        if channel_type == "TELEGRAM" and not settings.crm_telegram_outreach_enabled:
-            task.status = "pending"
-            task.next_attempt_at = datetime.utcnow() + timedelta(seconds=30)
-            db.commit()
-            return
         if not (portal and portal.uninstalled_at is None and channel and channel.portal_id == portal.id
                 and channel.is_active and outreach_capability(channel)
                 and provider and provider.desired_state == "present" and provider.provider_code == message.provider_code):
