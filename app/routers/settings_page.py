@@ -441,7 +441,14 @@ BX24.init(function() {
     }
     loadOpenLines();
     loadPortalStatus();
-    loadChannels(prepareCrm().then(prepareTelegram).then(prepareWhatsApp));
+    loadChannels();
+    prepareCrm().then(prepareTelegram).then(prepareWhatsApp).then(function() {
+      if (!crmAdmin) return;
+      document.querySelectorAll('#channelsList .channel-rename').forEach(function(button) {
+        button.disabled = false;
+        button.removeAttribute('title');
+      });
+    });
   });
 });
 
@@ -456,15 +463,13 @@ function loadPortalStatus() {
     .catch(function() {});
 }
 
-function loadChannels(preparation) {
+function loadChannels() {
   return fetch('/api/channels?member_id=' + encodeURIComponent(memberId))
     .then(function(r) { return r.json(); })
     .then(function(channels) {
-      return Promise.resolve(preparation).then(function() {
-        renderChannels(channels);
-        document.getElementById('loading').style.display = 'none';
-        document.getElementById('main').style.display = '';
-      });
+      renderChannels(channels);
+      document.getElementById('loading').style.display = 'none';
+      document.getElementById('main').style.display = '';
     })
     .catch(function(e) {
       document.getElementById('loading').innerHTML = '<p class="text-danger">Ошибка загрузки каналов</p>';
@@ -593,7 +598,7 @@ function renderChannels(channels) {
       ? '<button class="btn btn-outline-danger btn-sm" onclick="disconnect(' + ch.id + ')">Отключить</button>'
       : '';
     var renameDisabled = crmAdmin ? '' : ' disabled title="Для переименования нужны подтверждённые права администратора приложения"';
-    btn = '<button class="btn btn-outline-secondary btn-sm me-1"' + renameDisabled + ' onclick="renameChannel(' + ch.id + ')">Переименовать</button>' + btn;
+    btn = '<button class="btn btn-outline-secondary btn-sm me-1 channel-rename"' + renameDisabled + ' onclick="renameChannel(' + ch.id + ')">Переименовать</button>' + btn;
     var hiddenAttr = idx >= 3 ? ' class="channel-hidden" style="display:none"' : '';
     rows.push('<tr' + hiddenAttr + '>' +
       '<td>' + esc(ch.name) + '</td>' +

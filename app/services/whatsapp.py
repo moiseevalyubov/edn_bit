@@ -7,7 +7,7 @@ import hashlib
 import logging
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 from app.config import settings
@@ -120,13 +120,18 @@ async def bitrix_call(portal, db, method, params):
 
 
 async def prepare_connector(portal, db, line_id=None):
+    icon_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">'
+        '<circle cx="24" cy="24" r="24" fill="#25d366"/>'
+        '<text x="9" y="32" font-size="22" fill="white">W</text></svg>'
+    )
     await bitrix_call(portal, db, "imconnector.register", {
         # Group mode bypasses the incoming CRM tracker. WhatsApp customers
         # use one-to-one chats so the line can create/link CRM entities.
         "ID": CONNECTOR, "NAME": "WhatsApp Messenger от edna", "CHAT_GROUP": False,
         "NEED_SYSTEM_MESSAGES": False, "NEWSLETTER": False,
         "EDIT_INTERNAL_MESSAGES": False, "DEL_INTERNAL_MESSAGES": False,
-        "ICON": {"DATA_IMAGE": "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2048%2048'%3E%3Ccircle%20cx='24'%20cy='24'%20r='24'%20fill='%2325d366'/%3E%3Ctext%20x='9'%20y='32'%20font-size='22'%20fill='white'%3EW%3C/text%3E%3C/svg%3E", "COLOR": "#25d366"},
+        "ICON": {"DATA_IMAGE": "data:image/svg+xml," + quote(icon_svg, safe=""), "COLOR": "#25d366"},
         "PLACEMENT_HANDLER": settings.app_base_url.rstrip("/") + "/settings",
     })
     selected_line = line_id or portal.open_line_id

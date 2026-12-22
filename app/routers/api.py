@@ -292,7 +292,7 @@ async def prepare_whatsapp(body: dict, db: Session = Depends(get_db), authorizat
         await check_admin_context(portal, db)
         await whatsapp.prepare_connector(portal, db)
     except (whatsapp.WhatsAppError, CrmBitrixError):
-        raise HTTPException(503, "Не удалось восстановить WhatsApp Messenger. Проверьте авторизацию и Открытую линию") from None
+        raise HTTPException(503, "Не удалось обновить настройки коннектора WhatsApp Messenger") from None
     return {"enabled": True, "admin": True}
 
 
